@@ -1,0 +1,10 @@
+# Local credentials and unedited copies
+config_secrets.py
+*.local.html
+*.local.py
+
+# Python / editor / OS artifacts
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db

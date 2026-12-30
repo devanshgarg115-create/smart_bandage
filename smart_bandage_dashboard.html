@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Smart Bandage — Live Clinical Monitor</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --normal: #10b981;
+      --infection: #ef4444;
+      --ischemia: #3b82f6;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); padding: 20px; }
+    .container { max-width: 1120px; margin: 0 auto; }
+    header {
+      display: flex; flex-wrap: wrap; justify-content: space-between;
+      align-items: center; gap: 12px; margin-bottom: 20px;
+      padding-bottom: 16px; border-bottom: 1px solid var(--border);
+    }
+    h1 { margin: 0; font-size: 1.4rem; }
+    .sub { color: var(--muted); font-size: 0.85rem; margin-top: 4px; }
+    .actions { display: flex; gap: 10px; align-items: center; }
+    button {
+      background: #2563eb; color: white; border: none; padding: 9px 14px;
+      border-radius: 8px; font-weight: 600; cursor: pointer; font-size: 0.85rem;
+    }
+    button:hover { background: #1d4ed8; }
+    button.secondary { background: #334155; }
+    button.secondary:hover { background: #475569; }
+    .banner {
+      padding: 14px 18px; border-radius: 10px; font-weight: 700;
+      margin-bottom: 20px; display: flex; justify-content: space-between; align-items: center;
+      background: rgba(16, 185, 129, 0.15); border: 1px solid var(--normal); color: #6ee7b7;
+    }
+    .banner.INFECTION_RISK {
+      background: rgba(239, 68, 68, 0.2); border-color: var(--infection); color: #fca5a5;
+    }
+    .banner.ISCHEMIA_RISK {
+      background: rgba(59, 130, 246, 0.2); border-color: var(--ischemia); color: #93c5fd;
+    }
+    .grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 14px; margin-bottom: 20px;
+    }
+    .card {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 12px; padding: 16px;
+    }
+    .label { color: var(--muted); font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; }
+    .value { font-size: 1.75rem; font-weight: 700; margin-top: 6px; }
+    .hint { color: var(--muted); font-size: 0.8rem; margin-top: 4px; }
+    .chart-box {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 12px; padding: 18px; margin-bottom: 20px;
+    }
+    .chart-header {
+      display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+    th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; }
+    .pill {
+      padding: 3px 8px; border-radius: 999px; font-size: 0.75rem; font-weight: 700;
+    }
+    .pill.NORMAL { background: rgba(16, 185, 129, 0.2); color: #6ee7b7; }
+    .pill.INFECTION_RISK { background: rgba(239, 68, 68, 0.25); color: #fca5a5; }
+    .pill.ISCHEMIA_RISK { background: rgba(59, 130, 246, 0.25); color: #93c5fd; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>Smart Bandage Clinical Monitor</h1>
+        <div class="sub" id="syncInfo">Connecting to Firebase Realtime Database...</div>
+      </div>
+      <div class="actions">
+        <button class="secondary" onclick="toggleChartMode()" id="modeBtn">Show Raw Temps (°C)</button>
+        <button class="secondary" onclick="fetchData()">Refresh Now</button>
+        <button onclick="exportCSV()">Download 4-Day CSV</button>
+      </div>
+    </header>
+
+    <div class="banner NORMAL" id="statusBanner">
+      <span id="bannerText">STATUS: NORMAL — Wound thermal profile within safe baseline</span>
+      <span id="bannerBadge">Seq #--</span>
+    </div>
+
+    <div class="grid">
+      <div class="card">
+        <div class="label">Wound Temperature</div>
+        <div class="value" id="woundTemp">-- °C</div>
+        <div class="hint" id="sensorMode">Mode: --</div>
+      </div>
+      <div class="card">
+        <div class="label">Reference Baseline</div>
+        <div class="value" id="refTemp">-- °C</div>
+        <div class="hint">Healthy / Calibrated Ref</div>
+      </div>
+      <div class="card">
+        <div class="label">Adjusted Temp Shift</div>
+        <div class="value" id="tempDiff">-- °C</div>
+        <div class="hint">Alert: ≥ +1.50 °C or ≤ -1.00 °C</div>
+      </div>
+      <div class="card">
+        <div class="label">4-Day Rolling Buffer</div>
+        <div class="value" id="bufferCount">-- / 1920</div>
+        <div class="hint" id="tgStatus">Telegram: --</div>
+      </div>
+    </div>
+
+    <div class="chart-box">
+      <div class="chart-header">
+        <strong id="chartTitle">4-Day Temperature Differential Trend (adj_diff °C)</strong>
+        <span class="sub">Sampling: 1 reading / 3 min (up to 4 days)</span>
+      </div>
+      <canvas id="trendChart" height="105"></canvas>
+    </div>
+
+    <div class="card">
+      <div class="label" style="margin-bottom: 10px;">Recent Telemetry Log (Latest 15 Readings)</div>
+      <div style="overflow-x: auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>Seq</th>
+              <th>4-Day Slot</th>
+              <th>Wound (°C)</th>
+              <th>Ref (°C)</th>
+              <th>Shift (°C)</th>
+              <th>Clinical Status</th>
+              <th>Telegram</th>
+            </tr>
+          </thead>
+          <tbody id="logBody">
+            <tr><td colspan="7" style="color: var(--muted);">Loading records...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // Replace with your Firebase Realtime Database URL (no trailing slash)
+    const FIREBASE_DB_URL = "https://your-project-id-default-rtdb.firebaseio.com";
+    let historyRecords = [];
+    let showRawTemps = false;
+    let chartInstance = null;
+
+    function toggleChartMode() {
+      showRawTemps = !showRawTemps;
+      document.getElementById("modeBtn").textContent = showRawTemps
+        ? "Show Temp Shift (Δ°C)"
+        : "Show Raw Temps (°C)";
+      document.getElementById("chartTitle").textContent = showRawTemps
+        ? "Wound vs. Reference Temperature (°C)"
+        : "4-Day Temperature Differential Trend (adj_diff °C)";
+      renderChart();
+    }
+
+    async function fetchData() {
+      try {
+        const res = await fetch(`${FIREBASE_DB_URL}/bandage.json`);
+        const data = await res.json();
+        if (!data || !data.live) {
+          document.getElementById("syncInfo").textContent = "Connected — waiting for first ESP32 reading...";
+          return;
+        }
+
+        const live = data.live;
+        const meta = data.meta || {};
+        const rawHist = data.history || {};
+
+        historyRecords = Object.values(rawHist)
+          .filter(item => item && typeof item.seq === "number")
+          .sort((a, b) => a.seq - b.seq);
+
+        // Update KPI Cards
+        document.getElementById("woundTemp").textContent = `${Number(live.t_wound).toFixed(2)} °C`;
+        document.getElementById("refTemp").textContent = `${Number(live.t_ref).toFixed(2)} °C`;
+        const shift = Number(live.adj_diff);
+        document.getElementById("tempDiff").textContent = `${shift >= 0 ? "+" : ""}${shift.toFixed(2)} °C`;
+        document.getElementById("sensorMode").textContent = `Mode: ${live.mode === "dual" ? "Dual-Sensor" : "Single-Sensor Dev"}`;
+        document.getElementById("bufferCount").textContent = `${historyRecords.length} / 1920`;
+        document.getElementById("tgStatus").textContent = `Telegram: ${live.telegram || "IDLE"}`;
+
+        // Update Status Banner
+        const status = live.status || "NORMAL";
+        const banner = document.getElementById("statusBanner");
+        banner.className = `banner ${status}`;
+        const messages = {
+          NORMAL: "STATUS: NORMAL — Wound thermal profile within safe baseline",
+          INFECTION_RISK: "ALERT: INFECTION RISK (≥ +1.50 °C) — Inspect wound site and dressing",
+          ISCHEMIA_RISK: "ALERT: ISCHEMIA RISK (≤ -1.00 °C) — Check blood perfusion and dressing tightness"
+        };
+        document.getElementById("bannerText").textContent = messages[status] || `STATUS: ${status}`;
+        document.getElementById("bannerBadge").textContent = `Seq #${live.seq} (${live.slot || ""})`;
+        document.getElementById("syncInfo").textContent =
+          `Live Sync Active • Last checked: ${new Date().toLocaleTimeString()} • Retention: ${meta.retention_days || 4} days`;
+
+        renderTable();
+        renderChart();
+      } catch (err) {
+        document.getElementById("syncInfo").textContent = "Connection error — check internet access.";
+      }
+    }
+
+    function renderTable() {
+      const tbody = document.getElementById("logBody");
+      const latest = [...historyRecords].reverse().slice(0, 15);
+      if (!latest.length) return;
+      tbody.innerHTML = latest.map(r => {
+        const s = Number(r.adj_diff);
+        return `
+          <tr>
+            <td>#${r.seq}</td>
+            <td>${r.slot || "-"}</td>
+            <td>${Number(r.t_wound).toFixed(2)}</td>
+            <td>${Number(r.t_ref).toFixed(2)}</td>
+            <td><strong>${s >= 0 ? "+" : ""}${s.toFixed(2)}</strong></td>
+            <td><span class="pill ${r.status}">${r.status}</span></td>
+            <td>${r.telegram || "IDLE"}</td>
+          </tr>
+        `;
+      }).join("");
+    }
+
+    function renderChart() {
+      const ctx = document.getElementById("trendChart").getContext("2d");
+      const recent = historyRecords.slice(-120); // Display up to last 120 points smoothly
+      const labels = recent.map(r => `#${r.seq}`);
+
+      const datasets = showRawTemps
+        ? [
+            {
+              label: "Wound Temp (°C)",
+              data: recent.map(r => r.t_wound),
+              borderColor: "#f97316",
+              backgroundColor: "rgba(249, 115, 22, 0.15)",
+              tension: 0.25
+            },
+            {
+              label: "Baseline Ref (°C)",
+              data: recent.map(r => r.t_ref),
+              borderColor: "#38bdf8",
+              borderDash: [5, 5],
+              tension: 0.1
+            }
+          ]
+        : [
+            {
+              label: "Temp Shift adj_diff (°C)",
+              data: recent.map(r => r.adj_diff),
+              borderColor: "#10b981",
+              backgroundColor: "rgba(16, 185, 129, 0.15)",
+              fill: true,
+              tension: 0.25
+            },
+            {
+              label: "Infection Threshold (+1.50 °C)",
+              data: recent.map(() => 1.5),
+              borderColor: "#ef4444",
+              borderDash: [6, 4],
+              pointRadius: 0
+            },
+            {
+              label: "Ischemia Threshold (-1.00 °C)",
+              data: recent.map(() => -1.0),
+              borderColor: "#3b82f6",
+              borderDash: [6, 4],
+              pointRadius: 0
+            }
+          ];
+
+      if (chartInstance) chartInstance.destroy();
+      chartInstance = new Chart(ctx, {
+        type: "line",
+        data: { labels, datasets },
+        options: {
+          animation: false,
+          responsive: true,
+          plugins: { legend: { labels: { color: "#cbd5e1" } } },
+          scales: {
+            x: { ticks: { color: "#94a3b8" }, grid: { color: "#1e293b" } },
+            y: { ticks: { color: "#94a3b8" }, grid: { color: "#334155" } }
+          }
+        }
+      });
+    }
+
+    function exportCSV() {
+      if (!historyRecords.length) {
+        alert("No history records available to export yet.");
+        return;
+      }
+      const headers = ["seq", "slot", "mode", "t_wound_C", "t_ref_C", "adj_diff_C", "status", "telegram", "uptime_s"];
+      const rows = historyRecords.map(r =>
+        [r.seq, r.slot, r.mode, r.t_wound, r.t_ref, r.adj_diff, r.status, r.telegram || "IDLE", r.uptime_s].join(",")
+      );
+      const csvContent = "data:text/csv;charset=utf-8," + [headers.join(","), ...rows].join("\n");
+      const link = document.createElement("a");
+      link.setAttribute("href", encodeURI(csvContent));
+      link.setAttribute("download", "smart_bandage_4day_log.csv");
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    }
+
+    fetchData();
+    setInterval(fetchData, 3000);
+  </script>
+</body>
+</html>
